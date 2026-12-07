@@ -276,6 +276,27 @@ def render_from_map(lyr, area, gsd, work, tile_px=2000):
     return {"kind": "tiles", "paths": paths}, a, sr
 
 
+def fix_geodatabase(gdb, layers):
+    """The engine writes the geodatabase with GDAL. ArcGIS Pro can misread GDAL's spatial index /
+    stored extent and then stops drawing features when zoomed in. Rebuild both with arcpy."""
+    arcpy.SetProgressor("default", "Indexing the results for ArcGIS Pro…")
+    for k in layers:
+        fc = os.path.join(gdb, k)
+        try:
+            arcpy.management.RecalculateFeatureClassExtent(fc)
+        except Exception as ex:
+            arcpy.AddWarning(f"{k}: could not recalculate the extent ({ex})")
+        try:
+            try:
+                arcpy.management.RemoveSpatialIndex(fc)
+            except Exception:
+                pass
+            arcpy.management.AddSpatialIndex(fc)
+        except Exception as ex:
+            arcpy.AddWarning(f"{k}: could not rebuild the spatial index ({ex})")
+    arcpy.ResetProgressor()
+
+
 def area_geometry(area_param):
     geoms = [r[0] for r in arcpy.da.SearchCursor(area_param, ["SHAPE@"]) if r[0] is not None]
     if not geoms:
@@ -473,6 +494,7 @@ class DetectFeatures(object):
         arcpy.AddMessage(f"Done in {res.get('seconds', 0)} s. Results: {gdb}")
         if res.get("sam3_used") is False and job["options"]["use_sam3"]:
             arcpy.AddWarning("SAM 3 is not installed, so it was not used. Run 'Set Up SAM 3' once to install it.")
+        fix_geodatabase(gdb, list(res.get("layers", {})))
         p["out_gdb"].value = gdb
         if p["add_to_map"].value:
             self._add_to_map(gdb, list(res.get("layers", {})))
