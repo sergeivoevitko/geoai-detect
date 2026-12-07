@@ -1,0 +1,67 @@
+# GeoAI Detect for ArcGIS Pro
+
+A geoprocessing toolbox for **ArcGIS Pro 3.3 or newer**. It detects buildings, roads (with
+centerlines, sidewalks, crosswalks and parking lots), trees and solar panels in aerial imagery
+inside an area polygon, and writes them to a file geodatabase in the imagery's coordinate system.
+
+The AI models run in GeoAI Detect's own Python environment, not in ArcGIS Pro's Python, so your
+ArcGIS Pro installation is never changed.
+
+## Install (once per computer)
+
+1. **Python 3.12** from python.org (tick *Add python.exe to PATH* during setup).
+2. Put the GeoAI Detect folder somewhere permanent, e.g. `C:\GeoAI-Detect` (a folder path
+   without Hebrew letters is safest).
+3. Double-click **`install.bat`** in that folder. It creates the engine (the `.venv` folder) and
+   installs the packages. 10-20 minutes.
+4. Optional but recommended: download all models now (about 6 GB), so the first detection does not
+   wait for downloads:
+   ```
+   C:\GeoAI-Detect\.venv\Scripts\python.exe C:\GeoAI-Detect\scripts\download_models.py
+   ```
+   No internet on that computer? Run it on a connected one and copy the folders
+   `%USERPROFILE%\.cache\huggingface` and `%USERPROFILE%\.cache\geoai` to the same place.
+5. In ArcGIS Pro: **Catalog** pane > right-click **Toolboxes** > **Add Toolbox** >
+   choose `C:\GeoAI-Detect\arcgis\GeoAI Detect.pyt`.
+6. Optional, for the best buildings, solar panels and parking: run **Set Up SAM 3** from the
+   toolbox once and choose the `SAM3.dlpk` file (5-15 minutes, about 8 GB free memory).
+
+## Use: Detect Features
+
+| Parameter | |
+|---|---|
+| Imagery | a raster layer, mosaic dataset, image service, or a map / tile / WMTS service layer in the map |
+| Area | a polygon layer. If polygons are selected, only those are used |
+| What to detect | Buildings, Roads, Trees, Solar panels |
+| Road layers | Road centerlines, Sidewalks, Crosswalks, Parking lots |
+| Models | Use SAM 3, Use previous road model, Fast mode, download resolution for services (15 cm default) |
+| Output folder / name | `<folder>\<name>.gdb`, one feature class per layer (replaced if it exists) |
+| Add results to the map | on by default |
+
+* Rasters (files, mosaics, image services) are cut to the area with arcpy, so anything ArcGIS Pro can
+  open works, including services you are signed in to.
+* Map / tile / WMTS service layers are downloaded by the engine at the chosen resolution
+  (cached services through their tiles, dynamic ones through their export function). Services that
+  need a login are not supported this way: add them as image services, or export the area first.
+* A 20 m margin around the area is processed as context; results are then cut to the area
+  (buildings, panels and parking lots are kept whole when their centre is inside).
+* Processing time on a CPU laptop: roughly 2-5 minutes per 300 x 300 m without SAM 3, 15-20 minutes
+  with it. A computer with an NVIDIA GPU is much faster.
+
+Each run keeps its job and log in ArcGIS Pro's scratch folder; the tool messages show the log path.
+
+## Fields
+
+`road_centerline`: `width_m`, `lanes`, `road_class` (highway / main / local), `shape`
+(straight / curve / roundabout), `source` (`detected`, `inferred`, `occluded` = under trees),
+`review` (1 = check it). Every layer: `class`, `score`, `source`, `area_m2`, `perim_m` (true
+metres, also for Web Mercator imagery).
+
+## Troubleshooting
+
+* *The GeoAI Detect engine was not found*: run `install.bat`, or if the engine is elsewhere, create
+  `engine.json` next to the toolbox: `{"python": "D:\\path\\to\\.venv\\Scripts\\python.exe"}`
+  (or set the environment variable `GEOAI_PYTHON`).
+* Downloads fail behind a company proxy: set `HTTPS_PROXY` for your user, or use step 4 on a
+  connected machine.
+* Anything else: send the last lines of the engine log (path shown in the tool messages).

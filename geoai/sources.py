@@ -147,6 +147,59 @@ def fetch_wms(base_url: str, layer: str, bbox: tuple[float, float, float, float]
     return out_path
 
 
+def arcgis_service_info(url: str) -> dict:
+    """ArcGIS REST MapServer/ImageServer description (?f=json)."""
+    import json as _json
+    base = url.split("?")[0].rstrip("/")
+    return _json.loads(_get(base + "?f=json", 60))
+
+
+def fetch_arcgis_export(url: str, bbox: tuple[float, float, float, float], crs: str, gsd: float,
+                        out_path: str, chunk: int = 2048) -> str:
+    """Download an ArcGIS MapServer (export) or ImageServer (exportImage) mosaic for bbox
+    (minx, miny, maxx, maxy) in `crs` at `gsd` units/pixel. Works for dynamic (uncached) services."""
+    from pyproj import CRS as _CRS
+    base = url.split("?")[0].rstrip("/")
+    image_server = base.lower().endswith("/imageserver")
+    op = "exportImage" if image_server else "export"
+    c = _CRS.from_user_input(crs)
+    epsg = c.to_epsg()
+    sr = str(epsg) if epsg else c.to_json()
+    minx, miny, maxx, maxy = bbox
+    W = int(math.ceil((maxx - minx) / gsd)); H = int(math.ceil((maxy - miny) / gsd))
+    if W * H > MAX_PIXELS:
+        raise ValueError(f"Area too large ({W}x{H} px) at gsd={gsd}")
+    mosaic = np.zeros((H, W, 3), np.uint8)
+    jobs = []
+    for r in range(0, H, chunk):
+        for cc in range(0, W, chunk):
+            h, w = min(chunk, H - r), min(chunk, W - cc)
+            bx0 = minx + cc * gsd; bx1 = bx0 + w * gsd
+            by1 = maxy - r * gsd; by0 = by1 - h * gsd
+            fmt = "format=jpgpng" if image_server else "format=png24&transparent=false"
+            jobs.append((r, cc, h, w, f"{base}/{op}?bbox={bx0},{by0},{bx1},{by1}&bboxSR={sr}&imageSR={sr}"
+                                      f"&size={w},{h}&{fmt}&f=image"))
+
+    def load(j):
+        r, cc, h, w, u = j
+        try:
+            arr, empty = _decode_tile(_get(u, 120))
+            return r, cc, h, w, arr, empty
+        except Exception:
+            return r, cc, h, w, None, False
+
+    failed = empty_n = 0
+    with ThreadPoolExecutor(4) as ex:
+        for r, cc, h, w, arr, empty in ex.map(load, jobs):
+            failed += arr is None; empty_n += empty
+            if arr is not None:
+                mosaic[r:r + h, cc:cc + w] = arr[:h, :w]
+    _check_imagery(len(jobs), failed, empty_n)
+    transform = from_bounds(minx, maxy - H * gsd, minx + W * gsd, maxy, W, H)
+    _write(out_path, mosaic, transform, c.to_wkt())
+    return out_path
+
+
 def wmts_layers(capabilities_url: str) -> list[dict]:
     """List layers and their tile matrix sets from a WMTS GetCapabilities URL."""
     import xml.etree.ElementTree as ET

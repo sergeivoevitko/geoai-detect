@@ -16,5 +16,6 @@ REM .venv\Scripts\python.exe -m pip install torch torchvision --index-url https:
 if errorlevel 1 (echo. & echo Installation failed. Send the messages above. & pause & exit /b 1)
 echo.
 echo Setup finished. Start the app with "GeoAI Detect.bat".
+echo For ArcGIS Pro: add the toolbox "%~dp0arcgis\GeoAI Detect.pyt" (see arcgis\README.md).
 echo The AI models (about 6 GB) download automatically the first time a detection runs.
 pause

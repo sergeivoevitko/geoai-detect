@@ -4,6 +4,12 @@ Detect objects (buildings, roads, trees, water, cars, anything you can name) in
 georeferenced aerial imagery with AI, review and correct them on a map in real
 time, and export **one Shapefile per class in the exact CRS of the source image**.
 
+## ArcGIS Pro toolbox
+
+The same engine is also available as a geoprocessing tool in ArcGIS Pro 3.3+
+(`arcgis/GeoAI Detect.pyt`): pick an imagery layer, an area polygon and what to detect, and get a
+file geodatabase. See [arcgis/README.md](arcgis/README.md).
+
 ## How it works
 
 ```

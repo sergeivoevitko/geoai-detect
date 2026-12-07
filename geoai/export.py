@@ -100,6 +100,13 @@ def write_layers(features: list[dict], target_crs: str, out_dir: str, name: str,
         gdf = pd.concat(parts, ignore_index=True)
         gdf = gpd.GeoDataFrame(gdf, geometry="geometry", crs=tcrs)
         gdf["id"] = np.arange(1, len(gdf) + 1, dtype="int32")
+        # true metres: Web Mercator and geographic coordinates distort areas/lengths
+        meas = gdf if (tcrs.is_projected and tcrs.to_epsg() not in (3857, 900913)) else gdf.to_crs(gdf.estimate_utm_crs())
+        gdf["area_m2"] = meas.area.round(2).values
+        gdf["perim_m"] = meas.length.round(2).values
+        for col in gdf.columns:                         # 32-bit integers: readable by every ArcGIS version
+            if col != "geometry" and pd.api.types.is_integer_dtype(gdf[col]):
+                gdf[col] = gdf[col].astype("int32")
         frames[_layer_name(label)] = gdf
     written = []
     if "gdb" in formats:
