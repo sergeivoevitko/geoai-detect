@@ -218,14 +218,15 @@ def run(job: dict) -> dict:
     progress(0.97, "Writing the geodatabase…")
     target = job.get("target_crs") or crs.to_wkt()
     name = job.get("name") or "geoai_results"
-    written = write_layers(feats, target, job["out_dir"], name, formats=("gdb",))
+    fmt = job.get("format", "gdb")                       # "gpkg": the ArcGIS toolbox builds the gdb itself
+    written = write_layers(feats, target, job["out_dir"], name, formats=(fmt,))
     counts: dict[str, int] = {}
     from .export import _layer_name
     for f in feats:
         k = _layer_name(f["label"])
         counts[k] = counts.get(k, 0) + 1
     progress(1.0, f"Found {len(feats)} objects in {int(time.time() - t0)} s")
-    return {"gdb": written[0] if written else None, "layers": counts, "seconds": int(time.time() - t0),
+    return {"gdb": written[0] if written else None, "format": fmt, "layers": counts, "seconds": int(time.time() - t0),
             "imagery_crs": crs.to_wkt(), "sam3_used": use_sam3}
 
 

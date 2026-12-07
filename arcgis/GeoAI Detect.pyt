@@ -55,9 +55,24 @@ def engine_env():
     env = {k: v for k, v in os.environ.items() if k.upper() not in _PRO_ENV}
     path = env.get("PATH", "").split(os.pathsep)
     env["PATH"] = os.pathsep.join(p for p in path if "\\arcgis\\pro\\" not in p.lower())   # Pro's own GDAL/Python DLLs
+    # leave two processor cores to ArcGIS Pro so it stays responsive while the engine works
+    env.setdefault("GEOAI_THREADS", str(max(1, (os.cpu_count() or 4) - 2)))
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
     return env
+
+
+_TRACE = [None]
+
+
+def trace(msg):
+    """Append a time-stamped step to steps.log in the run folder (survives an ArcGIS Pro crash)."""
+    if _TRACE[0]:
+        try:
+            with open(_TRACE[0], "a", encoding="utf-8") as f:
+                f.write(time.strftime("%H:%M:%S ") + msg + "\n")
+        except OSError:
+            pass
 
 
 def run_engine(args, label, log_path, start=0, span=100):
@@ -105,9 +120,11 @@ def run_engine(args, label, log_path, start=0, span=100):
             arcpy.SetProgressorPosition(int(start + span * p))
             if msg and msg != last:
                 arcpy.SetProgressorLabel(msg)
+                trace(f"engine {p:.2f} {msg}")
                 last = msg
         elif line.startswith("RESULT "):
             result = json.loads(line[7:])
+            trace("engine finished")
         elif line.startswith("ERROR "):
             error = line[6:]
         elif line.strip():
@@ -278,7 +295,7 @@ def render_from_map(lyr, area, gsd, work, tile_px=2000):
     return {"kind": "tiles", "paths": paths}, a, sr
 
 
-IMAGERY_EXT = (".tif", ".tiff", ".tfw", ".aux.xml", ".ovr", ".tif.xml", ".pgw", ".jpg", ".png")
+IMAGERY_EXT = (".gpkg", ".tif", ".tiff", ".tfw", ".aux.xml", ".ovr", ".tif.xml", ".pgw", ".jpg", ".png")
 
 
 def remove_imagery(folder):
@@ -314,25 +331,21 @@ def cleanup_old_runs(scratch, keep_imagery=False, keep_logs=20):
         shutil.rmtree(os.path.join(scratch, d), ignore_errors=True)
 
 
-def fix_geodatabase(gdb, layers):
-    """The engine writes the geodatabase with GDAL. ArcGIS Pro can misread GDAL's spatial index /
-    stored extent and then stops drawing features when zoomed in. Rebuild both with arcpy."""
-    arcpy.SetProgressor("default", "Indexing the results for ArcGIS Pro…")
+def build_geodatabase(gpkg, layers, out_folder, name):
+    """Create <out_folder>/<name>.gdb with ArcGIS Pro's own tools from the engine's GeoPackage, so the
+    feature classes, extents and spatial indexes are written by ArcGIS itself."""
+    arcpy.SetProgressor("default", "Writing the geodatabase…")
+    gdb = os.path.join(out_folder, name + ".gdb")
+    if arcpy.Exists(gdb):
+        arcpy.management.Delete(gdb)
+    arcpy.management.CreateFileGDB(out_folder, name + ".gdb")
     for k in layers:
-        fc = os.path.join(gdb, k)
-        try:
-            arcpy.management.RecalculateFeatureClassExtent(fc)
-        except Exception as ex:
-            arcpy.AddWarning(f"{k}: could not recalculate the extent ({ex})")
-        try:
-            try:
-                arcpy.management.RemoveSpatialIndex(fc)
-            except Exception:
-                pass
-            arcpy.management.AddSpatialIndex(fc)
-        except Exception as ex:
-            arcpy.AddWarning(f"{k}: could not rebuild the spatial index ({ex})")
+        src = os.path.join(gpkg, "main." + k)
+        if not arcpy.Exists(src):
+            src = os.path.join(gpkg, k)
+        arcpy.conversion.ExportFeatures(src, os.path.join(gdb, k))
     arcpy.ResetProgressor()
+    return gdb
 
 
 def area_geometry(area_param):
@@ -469,9 +482,15 @@ class DetectFeatures(object):
         p = self._p(parameters)
         work = os.path.join(arcpy.env.scratchFolder, "geoai_" + time.strftime("%Y%m%d_%H%M%S"))
         os.makedirs(work, exist_ok=True)
+        _TRACE[0] = os.path.join(work, "steps.log")
+        trace("start")
         cleanup_old_runs(arcpy.env.scratchFolder, keep_imagery=bool(p["keep_imagery"].value))
         try:
             self._execute(p, work)
+            trace("done")
+        except Exception as ex:
+            trace(f"error: {ex}")
+            raise
         finally:
             if not p["keep_imagery"].value:
                 freed = remove_imagery(work)
@@ -486,12 +505,13 @@ class DetectFeatures(object):
         name = p["out_name"].valueAsText or "geoai_results"
 
         arcpy.SetProgressor("default", "Reading the area…")
+        trace("reading the area and imagery")
         area = area_geometry(p["in_area"].valueAsText)
         kind, src, src_sr = describe_source(p["in_imagery"].value or p["in_imagery"].valueAsText)
 
         job = {"classes": [c for name_, _, c, _ in CLASSES if p[name_].value],
                "options": {opt: bool(p[name_].value) for name_, _, opt, _ in ROAD_OPTIONS},
-               "out_dir": out_folder, "name": name, "work_dir": work,
+               "out_dir": work, "name": "results", "format": "gpkg", "work_dir": work,
                "gsd": RESOLUTIONS.get(p["service_resolution"].valueAsText or "15 cm", 0.15)}
         job["options"].update(use_sam3=bool(p["use_sam3"].value), legacy_roads=bool(p["legacy_roads"].value),
                               fast=bool(p["fast"].value))
@@ -542,15 +562,17 @@ class DetectFeatures(object):
                 arcpy.AddMessage(line)
             raise RuntimeError(err or f"The detection engine stopped (exit code {code}). See {log}")
 
-        gdb = res["gdb"]
+        layers = list(res.get("layers", {}))
         for k, n in res.get("layers", {}).items():
             arcpy.AddMessage(f"{k}: {n}")
+        trace("writing the geodatabase")
+        gdb = build_geodatabase(res["gdb"], layers, out_folder, name)
         arcpy.AddMessage(f"Done in {res.get('seconds', 0)} s. Results: {gdb}")
         if res.get("sam3_used") is False and job["options"]["use_sam3"]:
             arcpy.AddWarning("SAM 3 is not installed, so it was not used. Run 'Set Up SAM 3' once to install it.")
-        fix_geodatabase(gdb, list(res.get("layers", {})))
         p["out_gdb"].value = gdb
         if p["add_to_map"].value:
+            trace("adding layers to the map")
             self._add_to_map(gdb, list(res.get("layers", {})))
         return
 

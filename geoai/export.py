@@ -117,6 +117,13 @@ def write_layers(features: list[dict], target_crs: str, out_dir: str, name: str,
         for lname, gdf in frames.items():
             gdf.to_file(gdb, layer=lname, driver="OpenFileGDB", engine="pyogrio")
         written.append(gdb)
+    if "gpkg" in formats:
+        gp = os.path.join(out_dir, name + ".gpkg")
+        if os.path.exists(gp):
+            os.remove(gp)
+        for lname, gdf in frames.items():
+            gdf.to_file(gp, layer=lname, driver="GPKG", engine="pyogrio")
+        written.append(gp)
     if "shp" in formats:
         sdir = os.path.join(out_dir, name + "_shp")
         os.makedirs(sdir, exist_ok=True)

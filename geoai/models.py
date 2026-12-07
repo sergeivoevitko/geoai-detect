@@ -44,7 +44,7 @@ DEVICE = pick_device()
 # large SAM is noticeably more precise on edges; small is ~4x faster on CPU
 SAM2_ID = os.environ.get("GEOAI_SAM2", "facebook/sam2.1-hiera-large" if DEVICE == "cuda" else "facebook/sam2.1-hiera-small")
 if DEVICE == "cpu":
-    torch.set_num_threads(max(1, os.cpu_count() or 1))
+    torch.set_num_threads(int(os.environ.get("GEOAI_THREADS") or max(1, os.cpu_count() or 1)))
 
 _lock = threading.RLock()   # models are not re-entrant; serialize inference
 
