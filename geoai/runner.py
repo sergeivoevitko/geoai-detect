@@ -11,7 +11,8 @@ Job file:
           | {"kind": "wmts", "url": ".../WMTSCapabilities.xml", "layer": ""}  tiled service
           | {"kind": "arcgis", "url": "https://.../MapServer" | ".../ImageServer"}
           | {"kind": "xyz", "url": "https://.../{z}/{x}/{y}.png"}
-          | {"kind": "wms", "url": "...", "layer": "...", "crs": "EPSG:2039"},
+          | {"kind": "wms", "url": "...", "layer": "...", "crs": "EPSG:2039"}
+          | {"kind": "tiles", "paths": ["tile_000_000.tif", ...]}  rendered by ArcGIS Pro,
   "area_wkt": "POLYGON ((...))",  "area_crs": "EPSG:2039" or WKT,
   "gsd": 0.15,                                    m/px to download services at
   "classes": ["building", "road", "tree", "solar panel"],
@@ -96,6 +97,25 @@ def prepare_imagery(job, area, area_crs, workdir: str) -> str:
             prof.pop("photometric", None)
             with rasterio.open(out, "w", **prof) as dst:
                 dst.write(src.read(window=win))
+        return out
+
+    if s["kind"] == "tiles":
+        # tiles rendered from the ArcGIS Pro map view (GeoTIFF tags): stitch by georeference
+        from rasterio.merge import merge
+        srcs = [rasterio.open(t) for t in s["paths"]]
+        try:
+            bands = min(min(d.count for d in srcs), 3)
+            mosaic, tr = merge(srcs, indexes=list(range(1, bands + 1)), method="first")
+            crs = srcs[0].crs
+        finally:
+            for d in srcs:
+                d.close()
+        if bands == 1:
+            mosaic = mosaic.repeat(3, axis=0)
+        with rasterio.open(out, "w", driver="GTiff", width=mosaic.shape[2], height=mosaic.shape[1], count=3,
+                           dtype="uint8", crs=crs, transform=tr, compress="deflate", tiled=True,
+                           blockxsize=512, blockysize=512, photometric="RGB", BIGTIFF="IF_SAFER") as dst:
+            dst.write(mosaic[:3].astype("uint8"))
         return out
 
     wgs = CRS.from_epsg(4326)

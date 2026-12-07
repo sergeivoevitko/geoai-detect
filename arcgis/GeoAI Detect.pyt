@@ -165,9 +165,7 @@ def describe_source(value):
         d = arcpy.Describe(lyr)
         return "raster", lyr, d.spatialReference
     if lyr is not None and (getattr(lyr, "isWebLayer", False) or getattr(lyr, "isBasemapLayer", False)):
-        url = service_url(lyr)
-        if url:
-            return "service", url, None
+        return "service", service_url(lyr), None
     try:
         d = arcpy.Describe(value)
         if getattr(d, "dataType", "") in ("RasterDataset", "RasterLayer", "MosaicDataset", "MosaicLayer",
@@ -176,10 +174,8 @@ def describe_source(value):
     except Exception:
         pass
     if lyr is not None:
-        url = service_url(lyr)
-        if url:
-            return "service", url, None
-    raise ValueError("Choose a raster layer, an image service or a map / tile / WMTS service layer.")
+        return "service", service_url(lyr), None          # no URL: rendered from the map
+    raise ValueError("Choose a raster layer, an image service or a map / tile / WMTS / WMS service layer.")
 
 
 def service_source(url):
@@ -195,8 +191,89 @@ def service_source(url):
         base = re.match(r"(.*/(MapServer|ImageServer))", u, re.I)
         return {"kind": "arcgis", "url": base.group(1) if base else u}
     if "service=wms" in url.lower() or "/wms" in low:
-        raise ValueError("WMS layers are not supported yet. Add the service as WMTS or ArcGIS map service.")
+        raise ValueError("WMS layers are downloaded by rendering them from the map.")
     return {"kind": "arcgis", "url": u}
+
+
+def _layer_and_parents(lyr, all_layers):
+    keep = {id(lyr)}
+    name = getattr(lyr, "longName", "")
+    for l in all_layers:                               # group layers that contain it
+        if getattr(l, "isGroupLayer", False) and name.startswith(l.longName + "\\"):
+            keep.add(id(l))
+    return keep
+
+
+def render_from_map(lyr, area, gsd, work, tile_px=2000):
+    """Export the area from the active map view as GeoTIFF tiles with only `lyr` visible.
+    Works for anything ArcGIS Pro can draw (services with a login, WMS, layers without export)."""
+    aprx = arcpy.mp.ArcGISProject("CURRENT")
+    mv = aprx.activeView
+    if mv is None or not hasattr(mv, "camera") or not hasattr(mv, "exportToTIFF"):
+        raise RuntimeError("Rendering from the map needs an open map view: click on the map that contains "
+                           "the imagery layer, then run the tool again.")
+    m = mv.map
+    all_layers = m.listLayers()
+    if lyr is None or not any(l is lyr or l.longName == lyr.longName for l in all_layers):
+        raise RuntimeError("The imagery layer must be in the active map to render it.")
+    sr = m.spatialReference
+    a = area.projectAs(sr)
+    unit = getattr(sr, "metersPerUnit", 1.0) or 1.0
+    if sr.type != "Projected":
+        raise RuntimeError("Set the map's coordinate system to a projected one (e.g. Israel TM Grid) to render.")
+    step_u = gsd / unit                                   # map units per pixel
+    margin = MARGIN_M / unit
+    e = a.extent
+    x0 = (e.XMin - margin) // step_u * step_u          # snap to the pixel grid: tiles meet exactly
+    y0 = (e.YMin - margin) // step_u * step_u
+    x1, y1 = e.XMax + margin, e.YMax + margin
+    tile_u = tile_px * step_u
+    keep = _layer_and_parents(lyr, all_layers)
+    vis = {id(l): l.visible for l in all_layers}
+    cam = mv.camera
+    saved = (cam.getExtent(), getattr(cam, "scale", None))
+    paths = []
+    try:
+        for l in all_layers:
+            try:
+                l.visible = id(l) in keep
+            except Exception:
+                pass
+        W = max(16, int(-(-(x1 - x0) // step_u)))         # whole pixels over the area
+        H = max(16, int(-(-(y1 - y0) // step_u)))
+        nx, ny = -(-W // tile_px), -(-H // tile_px)
+        total = nx * ny
+        arcpy.SetProgressor("step", f"Rendering imagery from the map ({total} tiles)…", 0, total, 1)
+        for r in range(ny):
+            for c in range(nx):
+                if getattr(arcpy.env, "isCancelled", False):
+                    raise RuntimeError("Cancelled")
+                c0, r0 = c * tile_px, r * tile_px
+                w, h = min(tile_px, W - c0), min(tile_px, H - r0)
+                tx0, ty0 = x0 + c0 * step_u, y0 + r0 * step_u
+                tx1, ty1 = tx0 + w * step_u, ty0 + h * step_u
+                cam = mv.camera
+                cam.setExtent(arcpy.Extent(tx0, ty0, tx1, ty1, spatial_reference=sr))
+                mv.camera = cam
+                path = os.path.join(work, f"render_{r:03d}_{c:03d}.tif")
+                mv.exportToTIFF(path, width=w, height=h, world_file=False, color_mode="24-BIT_TRUE_COLOR",
+                                geoTIFF_tags=True)
+                paths.append(path)
+                arcpy.SetProgressorPosition(len(paths))
+    finally:
+        for l in all_layers:
+            try:
+                l.visible = vis[id(l)]
+            except Exception:
+                pass
+        try:
+            cam = mv.camera
+            cam.setExtent(saved[0])
+            mv.camera = cam
+        except Exception:
+            pass
+        arcpy.ResetProgressor()
+    return {"kind": "tiles", "paths": paths}, a, sr
 
 
 def area_geometry(area_param):
@@ -223,6 +300,9 @@ ROAD_OPTIONS = [("road_centerlines", "Road centerlines", "centerlines", True),
                 ("road_crosswalks", "Crosswalks", "crosswalks", True),
                 ("road_parking", "Parking lots", "parking", True)]
 RESOLUTIONS = {"15 cm": 0.15, "20 cm": 0.2, "30 cm": 0.3, "50 cm": 0.5}
+METHODS = {"Automatic": "auto",
+           "Download from the service (faster)": "download",
+           "Render from the map (anything ArcGIS Pro can display)": "render"}
 
 
 class Toolbox(object):
@@ -272,6 +352,11 @@ class DetectFeatures(object):
         res.filter.type = "ValueList"
         res.filter.list = list(RESOLUTIONS)
         res.value = "15 cm"
+        method = P(displayName="How to get imagery from map / tile / WMS services", name="service_method",
+                   datatype="GPString", parameterType="Optional", direction="Input", category="Models")
+        method.filter.type = "ValueList"
+        method.filter.list = list(METHODS)
+        method.value = "Automatic"
         out_folder = P(displayName="Output folder", name="out_folder", datatype="DEFolder",
                        parameterType="Required", direction="Input")
         out_name = P(displayName="Output geodatabase name", name="out_name", datatype="GPString",
@@ -282,7 +367,7 @@ class DetectFeatures(object):
         add_map.value = True
         out_gdb = P(displayName="Output geodatabase", name="out_gdb", datatype="DEWorkspace",
                     parameterType="Derived", direction="Output")
-        return params + [sam3, legacy, fast, res, out_folder, out_name, add_map, out_gdb]
+        return params + [sam3, legacy, fast, res, method, out_folder, out_name, add_map, out_gdb]
 
     def isLicensed(self):
         return True
@@ -351,9 +436,23 @@ class DetectFeatures(object):
             area_sr = src_sr
             area = a
         else:
-            job["source"] = service_source(src)
-            arcpy.AddMessage(f"Imagery service: {job['source']['url']}")
-            area_sr = area.spatialReference
+            method = METHODS.get(p["service_method"].valueAsText or "Automatic", "auto")
+            source = None
+            if method in ("auto", "download") and src:
+                try:
+                    source = service_source(src)
+                except ValueError as ex:
+                    if method == "download":
+                        raise
+                    arcpy.AddMessage(f"{ex} Rendering from the map instead.")
+            if source is not None:
+                job["source"] = source
+                arcpy.AddMessage(f"Imagery service: {source['url']}")
+                area_sr = area.spatialReference
+            else:
+                lyr = find_layer(p["in_imagery"].value or p["in_imagery"].valueAsText)
+                job["source"], area, area_sr = render_from_map(lyr, area, job["gsd"], work)
+                arcpy.AddMessage(f"Rendered {len(job['source']['paths'])} tiles from the map.")
         job["area_wkt"] = area.WKT
         job["area_crs"] = crs_string(area_sr)
 

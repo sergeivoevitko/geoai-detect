@@ -40,9 +40,16 @@ ArcGIS Pro installation is never changed.
 
 * Rasters (files, mosaics, image services) are cut to the area with arcpy, so anything ArcGIS Pro can
   open works, including services you are signed in to.
-* Map / tile / WMTS service layers are downloaded by the engine at the chosen resolution
-  (cached services through their tiles, dynamic ones through their export function). Services that
-  need a login are not supported this way: add them as image services, or export the area first.
+* Map / tile / WMTS / WMS service layers, option *How to get imagery from map / tile / WMS services*:
+  * **Download from the service**: the engine downloads the area at the chosen resolution (cached
+    services through their tiles, dynamic ones through their export function). Fastest, but it does
+    not use your ArcGIS login.
+  * **Render from the map**: ArcGIS Pro draws the area from the open map view, tile by tile at the
+    chosen resolution, with only the imagery layer visible (other layers are hidden during the export
+    and restored after). Works for anything Pro can display: services that need your login, WMS,
+    services without an export option. Needs the map with the imagery layer open, in a projected
+    coordinate system (e.g. Israel TM Grid).
+  * **Automatic** (default): download when the layer has a usable service address, otherwise render.
 * A 20 m margin around the area is processed as context; results are then cut to the area
   (buildings, panels and parking lots are kept whole when their centre is inside).
 * Processing time on a CPU laptop: roughly 2-5 minutes per 300 x 300 m without SAM 3, 15-20 minutes
