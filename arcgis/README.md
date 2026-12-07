@@ -55,7 +55,9 @@ ArcGIS Pro installation is never changed.
 * Processing time on a CPU laptop: roughly 2-5 minutes per 300 x 300 m without SAM 3, 15-20 minutes
   with it. A computer with an NVIDIA GPU is much faster.
 
-Each run keeps its job and log in ArcGIS Pro's scratch folder; the tool messages show the log path.
+Each run keeps a small job file and log in ArcGIS Pro's scratch folder (the last 20 runs); the tool
+messages show the log path. The downloaded / exported imagery is deleted after every run, unless
+*Keep the downloaded imagery* is ticked.
 
 ## Fields
 

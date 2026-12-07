@@ -276,6 +276,42 @@ def render_from_map(lyr, area, gsd, work, tile_px=2000):
     return {"kind": "tiles", "paths": paths}, a, sr
 
 
+IMAGERY_EXT = (".tif", ".tiff", ".tfw", ".aux.xml", ".ovr", ".tif.xml", ".pgw", ".jpg", ".png")
+
+
+def remove_imagery(folder):
+    """Delete the imagery of one run (downloaded / exported / rendered rasters); keep job.json and
+    engine.log. Returns the number of bytes freed."""
+    freed = 0
+    for root, _, files in os.walk(folder):
+        for f in files:
+            if f.lower().endswith(IMAGERY_EXT):
+                path = os.path.join(root, f)
+                try:
+                    size = os.path.getsize(path)
+                    os.remove(path)
+                    freed += size
+                except OSError:
+                    pass                                 # still in use: removed with the next run
+    return freed
+
+
+def cleanup_old_runs(scratch, keep_imagery=False, keep_logs=20):
+    """Remove leftover imagery of earlier runs (e.g. ArcGIS Pro closed mid-run) and keep only the
+    last `keep_logs` run folders."""
+    import shutil
+    try:
+        runs = sorted(d for d in os.listdir(scratch) if d.startswith("geoai_") and
+                      os.path.isdir(os.path.join(scratch, d)))
+    except OSError:
+        return
+    for d in runs[:-1]:
+        if not keep_imagery:
+            remove_imagery(os.path.join(scratch, d))
+    for d in runs[:-keep_logs]:
+        shutil.rmtree(os.path.join(scratch, d), ignore_errors=True)
+
+
 def fix_geodatabase(gdb, layers):
     """The engine writes the geodatabase with GDAL. ArcGIS Pro can misread GDAL's spatial index /
     stored extent and then stops drawing features when zoomed in. Rebuild both with arcpy."""
@@ -388,7 +424,10 @@ class DetectFeatures(object):
         add_map.value = True
         out_gdb = P(displayName="Output geodatabase", name="out_gdb", datatype="DEWorkspace",
                     parameterType="Derived", direction="Output")
-        return params + [sam3, legacy, fast, res, method, out_folder, out_name, add_map, out_gdb]
+        keep = P(displayName="Keep the downloaded imagery (in ArcGIS Pro's scratch folder)", name="keep_imagery",
+                 datatype="GPBoolean", parameterType="Optional", direction="Input", category="Models")
+        keep.value = False
+        return params + [sam3, legacy, fast, res, method, keep, out_folder, out_name, add_map, out_gdb]
 
     def isLicensed(self):
         return True
@@ -428,6 +467,19 @@ class DetectFeatures(object):
         p = self._p(parameters)
         work = os.path.join(arcpy.env.scratchFolder, "geoai_" + time.strftime("%Y%m%d_%H%M%S"))
         os.makedirs(work, exist_ok=True)
+        cleanup_old_runs(arcpy.env.scratchFolder, keep_imagery=bool(p["keep_imagery"].value))
+        try:
+            self._execute(p, work)
+        finally:
+            if not p["keep_imagery"].value:
+                freed = remove_imagery(work)
+                if freed:
+                    arcpy.AddMessage(f"Deleted the downloaded imagery ({freed / 1e6:.0f} MB).")
+            else:
+                arcpy.AddMessage(f"Imagery kept in {work}")
+        return
+
+    def _execute(self, p, work):
         out_folder = p["out_folder"].valueAsText
         name = p["out_name"].valueAsText or "geoai_results"
 
