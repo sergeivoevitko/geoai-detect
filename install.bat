@@ -34,6 +34,11 @@ if not defined PY (
 %PY% -c "import sys; assert (3,10)<=sys.version_info[:2]<=(3,13), sys.version" >nul 2>&1
 if errorlevel 1 (echo %PY% is not Python 3.10 - 3.13. & pause & exit /b 1)
 echo Using %PY%
+%PY% -c "import sys, os; sys.exit(1 if os.path.isdir(os.path.join(sys.base_prefix, 'conda-meta')) else 0)" >nul 2>&1
+if errorlevel 1 (
+  echo NOTE: this is a conda / ArcGIS Pro Python. It works for the CPU version, but the GPU version
+  echo       of PyTorch may not load with it. Python 3.12 from python.org is the safer base.
+)
 %PY% -c "import sys; print(sys.version)"
 
 %PY% -m venv .venv
@@ -62,6 +67,19 @@ if errorlevel 1 (echo. & echo Installation failed. Send the messages above. & pa
 echo.
 echo Setup finished. Start the app with "GeoAI Detect.bat".
 echo For ArcGIS Pro: add the toolbox "%~dp0arcgis\GeoAI Detect.pyt" (see arcgis\README.md).
-.venv\Scripts\python.exe -c "import torch; print('PyTorch', torch.__version__, '- running on', 'GPU: ' + torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
+REM PyTorch must load; if the GPU build does not (e.g. old C++ runtime DLLs), go back to the CPU build
+.venv\Scripts\python.exe -c "import torch" >nul 2>&1
+if errorlevel 1 (
+  echo.
+  echo PyTorch could not be loaded. Installing the CPU version instead...
+  .venv\Scripts\python.exe -m pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cpu
+  echo.
+  echo To use the GPU: install the latest Microsoft Visual C++ Redistributable x64
+  echo   https://aka.ms/vs/17/release/vc_redist.x64.exe
+  echo and build the engine from Python 3.12 from python.org - not from the ArcGIS Pro Python:
+  echo   delete the .venv folder and run install.bat again.
+)
+.venv\Scripts\python.exe -c "import torch; print('PyTorch', torch.__version__, '- running on', ('GPU: ' + torch.cuda.get_device_name(0)) if torch.cuda.is_available() else 'CPU')"
+if errorlevel 1 (echo. & echo PyTorch still does not load. Send the messages above. & pause & exit /b 1)
 echo The AI models (about 6 GB) download automatically the first time a detection runs.
 pause
