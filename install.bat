@@ -47,7 +47,12 @@ set GPU=
 if not defined GEOAI_CPU_ONLY (nvidia-smi -L >nul 2>&1 && set GPU=1)
 if defined GPU (
   echo NVIDIA GPU found: installing PyTorch with CUDA support
-  .venv\Scripts\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+  .venv\Scripts\python.exe -c "import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)" >nul 2>&1
+  if errorlevel 1 (
+    .venv\Scripts\python.exe -m pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu126
+  ) else (
+    echo PyTorch with CUDA is already installed.
+  )
   if errorlevel 1 (echo GPU PyTorch could not be installed; continuing with the CPU version.)
 ) else (
   echo No NVIDIA GPU found: using the CPU version of PyTorch
@@ -57,5 +62,6 @@ if errorlevel 1 (echo. & echo Installation failed. Send the messages above. & pa
 echo.
 echo Setup finished. Start the app with "GeoAI Detect.bat".
 echo For ArcGIS Pro: add the toolbox "%~dp0arcgis\GeoAI Detect.pyt" (see arcgis\README.md).
+.venv\Scripts\python.exe -c "import torch; print('PyTorch', torch.__version__, '- running on', 'GPU: ' + torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
 echo The AI models (about 6 GB) download automatically the first time a detection runs.
 pause
