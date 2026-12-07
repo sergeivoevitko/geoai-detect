@@ -100,6 +100,8 @@ def run_engine(args, label, log_path, start=0, span=100):
             except ValueError:
                 continue
             msg = parts[2] if len(parts) > 2 else ""
+            if msg.startswith("Running on "):
+                arcpy.AddMessage(msg)
             arcpy.SetProgressorPosition(int(start + span * p))
             if msg and msg != last:
                 arcpy.SetProgressorLabel(msg)

@@ -66,6 +66,15 @@ messages show the log path. The downloaded / exported imagery is deleted after e
 `review` (1 = check it). Every layer: `class`, `score`, `source`, `area_m2`, `perim_m` (true
 metres, also for Web Mercator imagery).
 
+## GPU
+
+With an NVIDIA GPU, `install.bat` installs the GPU (CUDA) version of PyTorch automatically and
+every model runs on the GPU; the tool messages say "Running on GPU: <name>". Needs a recent NVIDIA
+driver. An engine installed before this (CPU only) can be switched once with:
+```
+C:\GeoAI-Detect\.venv\Scripts\python.exe -m pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu126
+```
+
 ## Troubleshooting
 
 * *The GeoAI Detect engine was not found*: run `install.bat`, or if the engine is elsewhere, create

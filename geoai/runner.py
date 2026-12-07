@@ -199,6 +199,12 @@ def run(job: dict) -> dict:
     opt = DetectOptions(classes=classes, engine="hybrid", overlap=170, tta=not opt_flags["fast"],
                         sidewalks=bool(opt_flags["sidewalks"]), crosswalks=bool(opt_flags["crosswalks"]),
                         road_model="legacy" if opt_flags["legacy_roads"] else "tile2net", use_sam3=use_sam3)
+    from .models import DEVICE
+    if DEVICE == "cuda":
+        import torch
+        progress(0.05, f"Running on GPU: {torch.cuda.get_device_name(0)}")
+    else:
+        progress(0.05, "Running on CPU (no NVIDIA GPU with CUDA found)")
     progress(0.05, "Loading AI models…")
     feats = detect_image(img, opt, lambda p, m: progress(0.05 + 0.9 * p, m))
     if not opt_flags["centerlines"]:

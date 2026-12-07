@@ -42,8 +42,16 @@ if not exist .venv\Scripts\python.exe (
   pause & exit /b 1
 )
 .venv\Scripts\python.exe -m pip install --upgrade pip
-REM NVIDIA GPU only: uncomment the next line to install the GPU version of PyTorch first
-REM .venv\Scripts\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+REM NVIDIA GPU: install the GPU (CUDA) version of PyTorch first. Skip with:  set GEOAI_CPU_ONLY=1
+set GPU=
+if not defined GEOAI_CPU_ONLY (nvidia-smi -L >nul 2>&1 && set GPU=1)
+if defined GPU (
+  echo NVIDIA GPU found: installing PyTorch with CUDA support
+  .venv\Scripts\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+  if errorlevel 1 (echo GPU PyTorch could not be installed; continuing with the CPU version.)
+) else (
+  echo No NVIDIA GPU found: using the CPU version of PyTorch
+)
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 if errorlevel 1 (echo. & echo Installation failed. Send the messages above. & pause & exit /b 1)
 echo.
